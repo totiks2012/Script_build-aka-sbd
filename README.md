@@ -1,4 +1,4 @@
-# Script_build-aka-sdb
+# Script_build-aka-sbd
 sbd — Lightweight Bash tool for building self-extracting .run packages from a file manifest, with SHA-256 verification and controlled installation.
 
 # sbd — утилита для создания самораспаковывающегося пакета `.run`
