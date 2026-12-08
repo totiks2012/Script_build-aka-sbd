@@ -70,19 +70,21 @@ files/conf             .config/mytool/             600
 
 ### 3. Собрать пакет
 
-Сборка берёт **путь к манифесту из буфера обмена**:
+Можно аргументом к "$SBD"
+
+```
+"$SBD" /path/to/manifest
+
+```
+
+или берёт **путь к манифесту из буфера обмена**:
 
 ```bash
 printf '%s' "$HOME/pkg/mytool.list" | xclip -selection clipboard
 "$SBD"
 ```
 
-или можно аргументом
 
-```
-"$SBD" /path/to/manifest
-
-```
 
 Результат — `mytool.run` рядом с манифестом. Путь к пакету выводится в stdout.
 
