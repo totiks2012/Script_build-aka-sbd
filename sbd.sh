@@ -17,14 +17,21 @@ sbd — сборка самораспаковывающегося .run по пл
                          # манифест (SRC<TAB>DST) для путей, последовательно
   me sbd -eml -r ПУТЬ [ПУТЬ ...]
                          # то же, но файлы отбираются в fzf (Tab, Enter)
+  me sbd -eml --root КАТАЛОГ ПУТЬ [ПУТЬ ...]
+                         # DST относительно КАТАЛОГА (например, home на машине сборки)
   me sbd -h
 
 Автономно, без me:  ~/.local/bin/me/me_lib/sbd.sh ...
 
 -eml, --emit-list  напечатать манифест для одного или нескольких путей;
-                   ничего не собирать.
+                   ничего не собирать. DST — относительно home-каталога:
+                   $HOME, .../home/ПОЛЬЗОВАТЕЛЬ, /root или .../changes/root;
+                   для остальных путей — от /.
 -r                 только с -eml: интерактивный отбор файлов через
                    fzf --reverse --multi; Esc/Ctrl-C — отмена без вывода.
+--root КАТАЛОГ, -R только с -eml: DST = путь относительно КАТАЛОГА,
+                   а не относительно авто-определённого home. Пути вне
+                   КАТАЛОГА — ошибка. Нужен для нестандартного расположения.
 
 МАНИФЕСТ           путь к манифесту для сборки .run; без аргумента путь
                    берётся из буфера обмена. Принимается ровно один манифест.
@@ -62,11 +69,18 @@ trim() {
 inputs=()
 emit=0
 pick=0
+root_base=''
 while (( $# )); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --emit-list|-eml) emit=1; shift ;;
     -r) pick=1; shift ;;
+    --root|-R)
+      if (( $# < 2 )); then
+        printf 'sbd: --root требует каталог\n' >&2
+        exit 2
+      fi
+      root_base=$2; shift 2 ;;
     -*) printf 'sbd: неизвестный флаг: %s\n' "$1" >&2; exit 2 ;;
     *) inputs+=("$1"); shift ;;
   esac
@@ -75,6 +89,16 @@ done
 if (( pick && ! emit )); then
   printf 'sbd: -r используется только с -eml\n' >&2
   exit 2
+fi
+
+root_real=''
+if [[ -n $root_base ]]; then
+  if (( ! emit )); then
+    printf 'sbd: --root используется только с -eml\n' >&2
+    exit 2
+  fi
+  root_real=$(realpath -e -- "$root_base" 2>/dev/null) || die "нет каталога --root: $root_base"
+  if [[ ! -d $root_real ]]; then die "--root должен быть каталогом: $root_base"; fi
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/sbd.XXXXXX")
@@ -87,23 +111,57 @@ trap cleanup EXIT
 
 HOME_REAL=$(realpath -m -- "$HOME")
 
-dst_for() {
+home_boundary() {
   local path=$1
+  if [[ $path == "$HOME_REAL" || $path == "$HOME_REAL"/* ]]; then
+    printf '%s' "$HOME_REAL"
+    return 0
+  fi
+  if [[ $path =~ ^(.*/home/[^/]+)(/.*)?$ ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  if [[ $path == /root || $path == /root/* ]]; then
+    printf '%s' /root
+    return 0
+  fi
+  if [[ $path =~ ^(.*/changes/root)(/.*)?$ ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  return 1
+}
+
+dst_for() {
+  local path=$1 base
+  if [[ -n $root_real ]]; then
+    if [[ $path == "$root_real" ]]; then
+      return 0
+    fi
+    if [[ $path == "$root_real"/* ]]; then
+      printf '%s' "${path#"$root_real"/}"
+      return 0
+    fi
+    die "путь вне --root ($root_real): $path"
+  fi
   if [[ $path == / ]]; then
     die 'нельзя упаковать /; укажи подкаталог'
   fi
   if [[ $path == "$HOME_REAL" ]]; then
     die "нельзя упаковать весь \$HOME; укажи подкаталог"
   fi
-  if [[ $path == "$HOME_REAL"/* ]]; then
-    printf '%s' "${path#"$HOME_REAL"/}"
-  else
-    printf '%s' "${path#/}"
+  if base=$(home_boundary "$path"); then
+    if [[ $path == "$base" ]]; then
+      return 0
+    fi
+    printf '%s' "${path#"$base"/}"
+    return 0
   fi
+  printf '%s' "${path#/}"
 }
 
 list_path() {
-  local path=$1 real prefix bad files file
+  local path=$1 real prefix bad files file rel dst
   if [[ -L $path ]]; then die "симлинки запрещены: $path"; fi
   real=$(realpath -e -- "$path") || die "нет: $path"
   if [[ -d $real ]]; then
@@ -116,7 +174,9 @@ list_path() {
       die "ошибка обхода каталога: $real"
     fi
     while IFS= read -r -d '' file; do
-      printf '%s\t%s\n' "$file" "$prefix/${file#"$real"/}"
+      rel=${file#"$real"/}
+      if [[ -n $prefix ]]; then dst=$prefix/$rel; else dst=$rel; fi
+      printf '%s\t%s\n' "$file" "$dst"
     done < "$files"
     rm -f -- "$files"
   elif [[ -f $real ]]; then
@@ -147,7 +207,7 @@ emit_manifest() {
 }
 
 collect_candidates() {
-  local path real prefix files file
+  local path real prefix files file rel dst
   for path in "$@"; do
     if [[ -L $path ]]; then die "симлинки запрещены: $path"; fi
     real=$(realpath -e -- "$path") || die "нет: $path"
@@ -162,7 +222,9 @@ collect_candidates() {
         case $file in
           *$'\t'*|*$'\n'*) die "TAB или перевод строки в имени не поддерживаются: $file" ;;
         esac
-        printf '%s\t%s\0' "$file" "$prefix/${file#"$real"/}"
+        rel=${file#"$real"/}
+        if [[ -n $prefix ]]; then dst=$prefix/$rel; else dst=$rel; fi
+        printf '%s\t%s\0' "$file" "$dst"
       done < "$files"
       rm -f -- "$files"
     elif [[ -f $real ]]; then
