@@ -1,12 +1,15 @@
 # Script_build-aka-sbd
-sbd — Lightweight Bash tool for building self-extracting .run packages from a file manifest, with SHA-256 verification and controlled installation.
+sbd — Lightweight Bash _tool for building self-extracting .run packages from a file manifest, with SHA-256 verification and controlled installation.
 
 # sbd — утилита для создания самораспаковывающегося пакета `.run`
 
 `sbd` собирает файлы и каталоги в один исполняемый `.run`. Пакет содержит установщик, архив `tar.xz` и манифест с путями, правами и SHA-256.
 
 Подходит для переноса и установки собственных скриптов на свои или доверенные Linux-системы. `makeself` и `me` не нужны.
+## UPDATE
 
+### Update 09_12_26
+Отвязал от хардкода путей -- теперь манифест и run файлы можно генерировать и запускать  под любым пользователемскрипты сами определяют пользователя, прежняя версия имела харкод путей пользоваьтеля.
 Пакет можно просмотреть без установки:
 
 ```bash
